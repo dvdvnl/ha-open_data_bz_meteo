@@ -204,7 +204,7 @@ class OpenDataBZMeteoSensor(CoordinatorEntity, SensorEntity):
 
         # Pressure (LD.RED)
         if sensor_type == "LD.RED":
-            return SensorDeviceClass.PRESSURE
+            return SensorDeviceClass.ATMOSPHERIC_PRESSURE
 
         # Wind speed (WG, WG.BOE)
         if sensor_type in ("WG", "WG.BOE"):
