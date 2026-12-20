@@ -1,5 +1,5 @@
-from pathlib import Path
 import sys
+from pathlib import Path
 
 # Ensure the repo root is on sys.path so custom_components can be imported.
 repo_root = Path(__file__).resolve().parent.parent

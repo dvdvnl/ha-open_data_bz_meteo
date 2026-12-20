@@ -12,7 +12,6 @@ from types import MappingProxyType
 import homeassistant.helpers.config_validation as cv
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -28,6 +27,7 @@ from .const import (
     SCAN_INTERVAL,
     SUBENTRY_TYPE_STATION,
 )
+from .helpers import station_title
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,16 +153,7 @@ def _async_sync_subentry_titles(
         station = (data.get(code) or {}).get("station")
         if station is None:
             continue
-        name = (
-            {
-                "de": station.name_deu,
-                "it": station.name_ita,
-                "lld": station.name_lld,
-            }.get(language)
-            or station.name_eng
-            or station.name_deu
-        )
-        title = f"{name} ({code})" if name else code
+        title = station_title(station, language)
         if subentry.title != title:
             hass.config_entries.async_update_subentry(entry, subentry, title=title)
 
@@ -175,50 +166,62 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     - Forward setup to sensor platform.
 
     Returns:
-        True when setup is successful. Raises ConfigEntryNotReady on failure.
+        True when setup is successful. The coordinator raises ConfigEntryNotReady
+        if the first fetch fails, so that HA retries later.
     """
     client = Client(base_url=_setting(entry, CONF_API_URL, DEFAULT_API_URL))
+
+    # Stations with a problem that was already logged, to not repeat it every poll.
+    reported: set[str] = set()
+
+    def report(station_code: str, message: str, *args) -> None:
+        """Log a station problem once until the station works again."""
+        if station_code not in reported:
+            reported.add(station_code)
+            _LOGGER.warning(message, station_code, *args)
 
     async def async_update_data() -> dict[str, dict]:
         """Fetch current station and sensor data from the API.
 
-        For each configured station, fetches its metadata and sensor readings.
-        Falls back to a direct station lookup if the station is absent from the
-        full station list. Stations missing from the API are skipped with a warning.
+        A station that is missing from the API is skipped. A station whose sensors
+        cannot be fetched gets no sensors, without affecting the other stations.
 
         Returns:
             A dict keyed by station_code, each containing 'station' and 'sensors'.
 
         Raises:
-            UpdateFailed: on any unexpected error during the API calls.
+            UpdateFailed: if the station list or all stations' sensors cannot be
+                fetched.
         """
         try:
             stations = await hass.async_add_executor_job(client.get_stations)
-            station_map = {station.station_code: station for station in stations}
-
-            result: dict[str, dict] = {}
-            for station_code in _station_codes(entry):
-                station = station_map.get(station_code)
-                if station is None:
-                    station = await hass.async_add_executor_job(
-                        client.get_station, station_code
-                    )
-
-                if station is None:
-                    _LOGGER.warning(
-                        "Configured station %s not available from API", station_code
-                    )
-                    continue
-
-                sensors = await hass.async_add_executor_job(client.get_sensors, station)
-                result[station_code] = {
-                    "station": station,
-                    "sensors": sensors,
-                }
-
-            return result
         except Exception as err:  # pylint: disable=broad-except
-            raise UpdateFailed(err) from err
+            raise UpdateFailed(f"Could not fetch stations: {err}") from err
+        station_map = {station.station_code: station for station in stations}
+
+        result: dict[str, dict] = {}
+        error: Exception | None = None
+        any_fetched = False
+        for station_code in _station_codes(entry):
+            station = station_map.get(station_code)
+            if station is None:
+                report(station_code, "Configured station %s not available from API")
+                continue
+
+            try:
+                sensors = await hass.async_add_executor_job(client.get_sensors, station)
+            except Exception as err:  # pylint: disable=broad-except
+                report(station_code, "Could not fetch sensors of station %s: %s", err)
+                error = err
+                sensors = []
+            else:
+                any_fetched = True
+                reported.discard(station_code)
+            result[station_code] = {"station": station, "sensors": sensors}
+
+        if error is not None and not any_fetched:
+            raise UpdateFailed(f"Could not fetch any sensors: {error}") from error
+        return result
 
     coordinator = DataUpdateCoordinator(
         hass,
@@ -230,11 +233,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     # Attempt first data fetch now to ensure API is reachable before final setup.
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except UpdateFailed as err:
-        # If the initial refresh fails, do not complete setup (retry later).
-        raise ConfigEntryNotReady from err
+    await coordinator.async_config_entry_first_refresh()
 
     _async_sync_subentry_titles(hass, entry, coordinator.data)
 

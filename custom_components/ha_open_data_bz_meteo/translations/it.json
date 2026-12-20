@@ -11,10 +11,8 @@
       }
     },
     "error": {
-      "already_configured": "La stazione è già configurata.",
       "cannot_connect": "Impossibile connettersi all'API OPENdata BZ Meteo in questo momento.",
-      "invalid_station": "Stazione selezionata non valida.",
-      "no_stations_available": "Nessuna stazione disponibile per la lingua selezionata."
+      "invalid_url": "Inserire un URL valido che inizi con https:// o http://."
     }
   },
   "options": {
@@ -26,6 +24,10 @@
           "api_url": "URL di base dell'API:"
         }
       }
+    },
+    "error": {
+      "cannot_connect": "Impossibile connettersi all'API OPENdata BZ Meteo in questo momento.",
+      "invalid_url": "Inserire un URL valido che inizi con https:// o http://."
     }
   },
   "config_subentries": {

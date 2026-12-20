@@ -21,3 +21,6 @@ docker-up:
 
 docker-down:
 	docker-compose down --remove-orphans
+
+test:
+	python3 -m pytest -v --cov

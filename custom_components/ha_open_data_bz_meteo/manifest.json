@@ -10,8 +10,8 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/dvdvnl/ha-open_data_bz_meteo/issues",
   "requirements": [
-    "open-data-bz-meteo==1.0.0"
+    "open-data-bz-meteo==1.0.1"
   ],
   "single_config_entry": true,
-  "version": "1.2.0"
+  "version": "1.2.1"
 }

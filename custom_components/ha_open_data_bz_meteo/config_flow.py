@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigSubentryFlow, SubentryFlowResult
@@ -23,6 +24,7 @@ from .const import (
     DOMAIN,
     SUBENTRY_TYPE_STATION,
 )
+from .helpers import station_title
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,24 +64,39 @@ async def async_fetch_station_options(
         _LOGGER.error("Could not fetch stations: %s", err)
         raise CannotConnect from err
 
-    items = []
-    for station in stations:
-        if station.station_code in configured_stations:
-            continue
+    options = {
+        station.station_code: station_title(station, api_language)
+        for station in stations
+        if station.station_code not in configured_stations
+    }
 
-        name = {
-            "de": station.name_deu,
-            "it": station.name_ita,
-            "lld": station.name_lld,
-        }.get(api_language)
-        if not name:
-            name = station.name_eng or station.name_deu
+    return dict(sorted(options.items(), key=lambda item: item[1]))
 
-        items.append((name, station.station_code))
 
-    items.sort(key=lambda item: item[0])
+async def _async_validate_settings(
+    hass: HomeAssistant, user_input: dict[str, str]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Check the API URL by fetching the stations.
 
-    return {station_code: f"{name} ({station_code})" for name, station_code in items}
+    Returns:
+        The cleaned settings and the form errors (empty if valid).
+    """
+    settings = {
+        CONF_API_LANGUAGE: user_input[CONF_API_LANGUAGE],
+        CONF_API_URL: user_input[CONF_API_URL].strip(),
+    }
+    try:
+        cv.url(settings[CONF_API_URL])  # Only accepts http(s)
+    except vol.Invalid:
+        return settings, {CONF_API_URL: "invalid_url"}
+
+    try:
+        await async_fetch_station_options(
+            hass, settings[CONF_API_URL], settings[CONF_API_LANGUAGE], []
+        )
+    except CannotConnect:
+        return settings, {"base": "cannot_connect"}
+    return settings, {}
 
 
 def _settings_schema(api_language: str, api_url: str) -> vol.Schema:
@@ -104,17 +121,9 @@ class OpenDataBZMeteoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            api_url = user_input[CONF_API_URL].strip()
-            api_language = user_input[CONF_API_LANGUAGE]
-            try:
-                await async_fetch_station_options(self.hass, api_url, api_language, [])
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            else:
-                return self.async_create_entry(
-                    title="OPENdata BZ Meteo",
-                    data={CONF_API_LANGUAGE: api_language, CONF_API_URL: api_url},
-                )
+            settings, errors = await _async_validate_settings(self.hass, user_input)
+            if not errors:
+                return self.async_create_entry(title="OPENdata BZ Meteo", data=settings)
 
         defaults = user_input or {}
         return self.async_show_form(
@@ -189,24 +198,21 @@ class OpenDataBZMeteoOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         """Manage the options flow."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            settings, errors = await _async_validate_settings(self.hass, user_input)
+            if not errors:
+                # Triggers the update listener, which reloads the entry.
+                return self.async_create_entry(title="", data=settings)
+
         entry = self._config_entry
-
-        if user_input is None:
-            return self.async_show_form(
-                step_id="init",
-                data_schema=_settings_schema(
-                    entry.options.get(
-                        CONF_API_LANGUAGE, entry.data.get(CONF_API_LANGUAGE, "de")
-                    ),
-                    entry.options.get(
-                        CONF_API_URL, entry.data.get(CONF_API_URL, DEFAULT_API_URL)
-                    ),
-                ),
-            )
-
-        options = {
-            CONF_API_LANGUAGE: user_input[CONF_API_LANGUAGE],
-            CONF_API_URL: user_input[CONF_API_URL].strip(),
-        }
-        # Saving the options triggers the update listener, which reloads the entry.
-        return self.async_create_entry(title="", data=options)
+        defaults = {**entry.data, **entry.options, **(user_input or {})}
+        return self.async_show_form(
+            step_id="init",
+            data_schema=_settings_schema(
+                defaults.get(CONF_API_LANGUAGE, "de"),
+                defaults.get(CONF_API_URL, DEFAULT_API_URL),
+            ),
+            errors=errors,
+        )

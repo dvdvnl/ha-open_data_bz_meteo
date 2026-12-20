@@ -14,7 +14,9 @@ The integration is set up through the UI and uses a **single config entry** that
 2. Choose the **language** (German, Italian or Ladin) used for station names and sensor descriptions, and the **API URL**. The default is `https://geoservices.buergernetz.bz.it/services/meteo/v1`. The URL is checked by fetching the station list.
 3. On the integration page choose **Add station** and select a station. Repeat for every station you want. Stations that are already added are not offered again.
 
-To change the language or API URL, open the integration's **Configure** dialog. The change applies to all stations at once, and the station sub-entries are renamed to the new language. Remove a station by deleting its sub-entry.
+To change the language or API URL, open the integration's **Configure** dialog. The URL is checked before saving. The change applies to all stations at once, and the station sub-entries are renamed to the new language. Remove a station by deleting its sub-entry.
+
+Sensors that a station starts to provide later are added automatically. Sensors that are no longer provided become unavailable but are kept, together with their history, in case they return. To remove one for good, reload the integration and delete the entity.
 
 ### Upgrading from earlier versions
 
